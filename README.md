@@ -1,0 +1,2 @@
+# OpenCodePlugins
+Plugins for opencode

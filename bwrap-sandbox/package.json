@@ -1,0 +1,38 @@
+{
+  "name": "opencode-bwrap-sandbox",
+  "version": "0.1.0",
+  "description": "OpenCode V2 plugin that runs every shell command inside bubblewrap",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": "2.5.1",
+    "effect": "^4.0.0"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.5.1",
+    "@types/node": "^24",
+    "effect": "4.1.0",
+    "typescript": "^5.9",
+    "vitest": "^4"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "type-check": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "vitest run",
+    "check": "vitest run",
+    "test:integration": "vitest run test/integration"
+  }
+}

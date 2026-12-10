@@ -38,7 +38,6 @@ export function createLogger(file?: string): Logger {
 
   const write = (level: string, message: string, fields?: LogFields) => {
     const line = `[bwrap-sandbox] ${level} ${message}${text(fields)}`
-    if (level === "debug") return
     if (level === "error" || level === "warn") console.error(line)
     else console.log(line)
     if (!file) return

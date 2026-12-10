@@ -33,6 +33,8 @@
     "type-check": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run",
     "check": "vitest run",
-    "test:integration": "vitest run test/integration"
+    "test:integration": "vitest run test/integration",
+    "lab": "bash scripts/live-lab.sh",
+    "lab:check": "bash scripts/live-lab.sh check"
   }
 }

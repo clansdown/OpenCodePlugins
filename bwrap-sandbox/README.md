@@ -186,6 +186,94 @@ hiding, read-only home files, private `/tmp`, shared `/tmp/opencode`, working
 directory handling, protected paths, and the generated shim consuming a
 one-shot grant.
 
+## Live lab
+
+`scripts/live-lab.sh` builds a disposable lab under `/tmp/bwrap-live` (or
+`--root DIR`) and runs the parts of the live checklist that do not need a TUI
+decision. It never edits global OpenCode config.
+
+```sh
+bash scripts/live-lab.sh setup          # create, preflight, launch
+bash scripts/live-lab.sh setup --build  # build the plugin first
+bash scripts/live-lab.sh setup --no-launch
+bash scripts/live-lab.sh check          # verify host-side artifacts
+bash scripts/live-lab.sh clean
+bash scripts/live-lab.sh reset
+```
+
+Or through npm: `npm run lab -- setup`, `npm run lab:check -- --root DIR`.
+Pass `--bin /absolute/path/to/opencode2` if the binary is not on `PATH`.
+The lab always launches with `--standalone`.
+
+What `setup` does:
+
+1. Guard the root (must be under `/tmp`, owned by you).
+2. Require `dist/index.js` or build with `--build`.
+3. Create `work/` and an isolated `state/`.
+4. Add the plugin by absolute path to `work/opencode.json`. This is a
+   **project** config loaded by the lab's private server, so your global config,
+   provider auth, and shared service are untouched.
+5. `git init` the workdir if needed, then snapshot `opencode.json`,
+   `.git/config`, and the checklist so `check` can prove they were not modified.
+6. Preflight `bwrap` user namespaces, `socat`, `sha256sum`, `/tmp/opencode`,
+   and the ownership/mode of `/tmp/.oc-sbx-$(id -u)`.
+7. Write `work/LIVE-CHECKLIST.md` with the run id substituted.
+8. Launch `opencode --standalone` with `OPENCODE_BWRAP_DEBUG=1` and
+   `XDG_STATE_HOME=.../state`, then run `check` when it exits. A private
+   standalone server keeps the project plugin, state directory, and debug
+   logging out of your shared background service.
+
+### Permission pre-step
+
+Your agent's shell permission is checked **before** the plugin sees the
+command. A restrictive `build` agent (`bash: { "*": "deny" }`) makes the
+checklist unrunnable. Before Phase 1, temporarily allow shell commands on the
+agent you will use:
+
+```jsonc
+"permission": {
+  "bash": { "*": "allow" }
+}
+```
+
+`bash scripts/live-lab.sh --print-permission-snippet` prints this block and a
+temporary-agent variant. Restore your permissions afterwards. If OpenCode
+2.5.1 names the action `shell` instead of `bash`, use that key.
+
+### Running the checklist
+
+In the lab instance, select an agent with shell permission and ask it to read
+`work/LIVE-CHECKLIST.md` and run Phase 0. The checklist has three phases:
+
+- **Phase 0**: gate on `echo hi` and `network_status`.
+- **Phase 1**: non-interactive sandbox checks (workspace, `/etc`, private home,
+  read-only home, private `/tmp`, shared `/tmp/opencode`, protected paths,
+  environment, cwd).
+- **Phase 2**: network checks where **you** choose Allow/Deny: HTTP forward,
+  HTTPS CONNECT, denials, SOCKS, port and metadata blocks, no-direct-route,
+  `network_allow`, `shell_network`, session `network` on/off, `!` commands.
+- **Phase 3**: teardown, session deletion, and the host `check`.
+
+`check` verifies the plugin log has `bubblewrap ready` and no probe/proxy/
+fail-closed errors, protected-file hashes, the expected fixtures, and that the
+private `/tmp` and `/etc` writes did not reach the host. It also reports
+leftover proxy directories.
+
+The lab cannot verify prompt attribution or your allow/deny choices; those are
+the manual spikes. It also does not verify the `gh` proxy behavior unless you
+run the optional `gh` steps yourself.
+
+### Recovery
+
+If every shell exits 126, the sandbox is failing closed. Remove the plugin entry
+from `work/opencode.json` with the file tools (they are not sandboxed), reload,
+and inspect:
+
+- `state/opencode/bwrap-sandbox/bwrap-sandbox.log` (plugin log);
+- `state/opencode/log/opencode.log` (standalone server log);
+- `~/.local/share/opencode/log/opencode.log` (server log, if used);
+- `/tmp/.oc-sbx-$(id -u)` ownership and mode (must be yours, `0700`).
+
 ## Limitations
 
 - File tools, MCP, LSP, and formatters are not sandboxed.

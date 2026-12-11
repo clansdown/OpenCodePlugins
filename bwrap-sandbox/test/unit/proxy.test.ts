@@ -67,6 +67,24 @@ function readUntil(socket: Socket, marker: string, timeout = 2_000): Promise<str
   })
 }
 
+function readToEnd(socket: Socket, timeout = 2_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let buffer = ""
+    const timer = setTimeout(() => reject(new Error("timed out waiting for end")), timeout)
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("latin1")
+    })
+    socket.once("end", () => {
+      clearTimeout(timer)
+      resolve(buffer)
+    })
+    socket.once("error", (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
+  })
+}
+
 function readBytes(socket: Socket, length: number, timeout = 2_000): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     let buffer = Buffer.alloc(0)
@@ -86,6 +104,7 @@ function readBytes(socket: Socket, length: number, timeout = 2_000): Promise<Buf
 function fakeProxy(options: {
   decision?: HostDecision
   target?: ResolvedTarget
+  onResolve?: () => void
 }): SessionProxy {
   const decision = options.decision ?? ALLOW
   return {
@@ -94,7 +113,10 @@ function fakeProxy(options: {
     logger,
     policy: new NetworkPolicy([80, 443]),
     requestHost: async (_request: HostRequest) => decision,
-    resolveTarget: async () => options.target ?? { address: "127.0.0.1", family: 4, port: 1 },
+    resolveTarget: async () => {
+      options.onResolve?.()
+      return options.target ?? { address: "127.0.0.1", family: 4, port: 1 }
+    },
     denial: () => ({ kind: "connect", message: "connect failed" }),
   } as unknown as SessionProxy
 }
@@ -118,6 +140,26 @@ describe("HTTP proxy", () => {
     const response = await readUntil(client, "\r\n\r\n")
     expect(response).toContain("HTTP/1.1 403 Network access to example.com:443 denied")
     expect(response).toContain("X-OpenCode-Sandbox-Denied: 1")
+  })
+
+  it("denies absolute-form HTTP with a 403 body and does not contact upstream", async () => {
+    let resolved = 0
+    const proxy = fakeProxy({
+      decision: deny("user", "denied by test"),
+      onResolve: () => {
+        resolved += 1
+      },
+    })
+    const port = await startProxyHandler(handleHttpConnection, proxy)
+    const client = await connectTo(port)
+    client.write("GET http://example.com/path HTTP/1.1\r\nHost: example.com\r\n\r\n")
+    const response = await readToEnd(client)
+    expect(response).toContain("HTTP/1.1 403 Network access to example.com:80 denied")
+    expect(response).toContain("X-OpenCode-Sandbox-Denied: 1")
+    expect(response).toContain("The OpenCode sandbox denied HTTP access to example.com:80.")
+    expect(response).toContain("Reason (user): denied by test")
+    expect(response).toContain("shell_network")
+    expect(resolved).toBe(0)
   })
 
   it("tunnels CONNECT to the resolved target", async () => {

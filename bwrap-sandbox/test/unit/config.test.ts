@@ -23,6 +23,7 @@ describe("config", () => {
     expect(config.workspace).toBe(dir)
     expect(config.stateBase.startsWith("/tmp/.oc-sbx-")).toBe(true)
     expect(config.network.allowedPorts).toEqual([80, 443])
+    expect(config.readlinkPath).toBe("/usr/bin/readlink")
     expect(config.protectMissingPaths).toBe("warn")
     expect(config.limits.maxHeaderBytes).toBeGreaterThan(0)
   })
@@ -38,6 +39,7 @@ describe("config", () => {
         network: { initialHosts: ["example.com"], allowedPorts: [443] },
         passEnv: ["SAFE_VALUE"],
         protectMissingPaths: "create",
+        readlinkPath: "/opt/bin/readlink",
       },
       options: { enabled: true, network: { initialHosts: ["*"] }, protectMissingPaths: "warn" },
     })
@@ -45,6 +47,7 @@ describe("config", () => {
     expect(config.network.allowedPorts).toEqual([443])
     expect(config.passEnv).toEqual(["SAFE_VALUE"])
     expect(config.protectMissingPaths).toBe("create")
+    expect(config.readlinkPath).toBe("/opt/bin/readlink")
   })
 
   it("lets options disable the plugin", () => {

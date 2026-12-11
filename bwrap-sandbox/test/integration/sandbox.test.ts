@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { spawnSync } from "node:child_process"
@@ -222,6 +222,43 @@ describe("shim integration", () => {
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).toBe("full-network-ok")
     await state.setSessionFull(sessionID, false)
+  })
+
+  it("binds the host resolver for a session full grant", async () => {
+    if (!available || !existsSync("/etc/resolv.conf")) return
+    const state = new StateStore(config)
+    await state.ensure()
+    const manager = new ShimManager(config, createLogger(), true, mounts)
+    const shim = manager.ensureShim("/bin/sh")
+
+    const sessionID = "ses_integration_resolver"
+    await state.ensureSession(sessionID)
+    await state.setSessionFull(sessionID, true, "integration")
+
+    const result = spawnSync(shim, ["-c", "test -s /etc/resolv.conf"], {
+      encoding: "utf8",
+      timeout: 20_000,
+      cwd: workspace,
+      env: { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: home, LC_ALL: "C", OPENCODE_SESSION_ID: sessionID },
+    })
+    expect(result.status, result.stderr).toBe(0)
+    await state.setSessionFull(sessionID, false)
+  })
+
+  it("does not expose a dangling resolver symlink without network", () => {
+    if (!available || !existsSync("/etc/resolv.conf")) return
+    // Only meaningful when the host resolver lives behind a symlinked path that
+    // the private /run would otherwise hide. Regular-file hosts pass trivially.
+    if (!lstatSync("/etc/resolv.conf").isSymbolicLink()) return
+    const manager = new ShimManager(config, createLogger(), true, mounts)
+    const shim = manager.ensureShim("/bin/sh")
+    const result = spawnSync(shim, ["-c", "test -s /etc/resolv.conf"], {
+      encoding: "utf8",
+      timeout: 20_000,
+      cwd: workspace,
+      env: { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: home, LC_ALL: "C" },
+    })
+    expect(result.status).not.toBe(0)
   })
 
   it("matches a one-shot grant for a command with quotes and newlines", async () => {

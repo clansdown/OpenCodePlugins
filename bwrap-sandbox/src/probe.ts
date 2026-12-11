@@ -7,6 +7,7 @@ export interface ProbeResult {
   bwrap: boolean
   socat: boolean
   sha256sum: boolean
+  readlink: boolean
   bwrapVersion?: string
   socatVersion?: string
   detail?: string
@@ -95,10 +96,16 @@ export function probe(config: SandboxConfig, logger: Logger): ProbeResult {
   const shaOk = sha.status === 0
   if (!shaOk) logger.warn("sha256sum unavailable; one-shot full-network grants disabled")
 
+  const readlinkOk = existsSync(config.readlinkPath)
+  if (!readlinkOk) {
+    logger.warn("readlink unavailable; full-network hostname DNS may fail", { path: config.readlinkPath })
+  }
+
   return {
     bwrap: bwrap.ok,
     socat: socatOk,
     sha256sum: shaOk,
+    readlink: readlinkOk,
     bwrapVersion: bwrap.version,
     socatVersion: versionLine(`${socat.stdout}\n${socat.stderr}`),
     detail: bwrap.detail,

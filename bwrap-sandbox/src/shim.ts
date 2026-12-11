@@ -64,6 +64,7 @@ export function renderShim(config: SandboxConfig, realShell: string, mounts: str
   const state = shellQuote(config.stateDir)
   const stateBase = shellQuote(config.stateBase)
   const bwrap = shellQuote(config.bwrapPath)
+  const readlink = shellQuote(config.readlinkPath)
   const shell = shellQuote(realShell)
   const proxyTarget = shellQuote(PROXY_TARGET)
   const bootstrapArg = shellQuote(bootstrap)
@@ -75,6 +76,7 @@ set -eu
 STATE=${state}
 STATE_BASE=${stateBase}
 BWRAP=${bwrap}
+READLINK=${readlink}
 REAL_SHELL=${shell}
 PROXY_TARGET=${proxyTarget}
 BOOTSTRAP=${bootstrapArg}
@@ -126,6 +128,13 @@ if [ "$FULL" = 0 ] && [ -n "$SID" ] && [ -d "$PROXY_DIR" ]; then
 fi
 
 if [ "$FULL" = 1 ]; then
+  RESOLV=""
+  if [ -x "$READLINK" ]; then
+    RESOLV="$("$READLINK" -f /etc/resolv.conf 2>/dev/null || true)"
+  fi
+  if [ -n "$RESOLV" ] && [ -f "$RESOLV" ]; then
+    run_bwrap --ro-bind "$RESOLV" "$RESOLV" --chdir "$CWD" --unshare-all --share-net -- "$REAL_SHELL" "$@"
+  fi
   run_bwrap --chdir "$CWD" --unshare-all --share-net -- "$REAL_SHELL" "$@"
 fi
 

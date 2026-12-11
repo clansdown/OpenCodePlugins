@@ -45,6 +45,7 @@ export interface SandboxConfig {
   bwrapPath: string
   socatPath: string
   sha256sumPath: string
+  readlinkPath: string
   tmpDir: string
   cacheDir: string
   systemReadOnlyPaths: string[]
@@ -64,6 +65,7 @@ export interface TrustedConfig {
   stateBase?: string
   bwrapPath?: string
   socatPath?: string
+  readlinkPath?: string
   systemReadOnlyPaths?: string[]
   maskPaths?: string[]
   homeReadOnlyPaths?: string[]
@@ -152,6 +154,7 @@ export function buildDefaultConfig(input: ConfigInput): SandboxConfig {
     bwrapPath: "/usr/bin/bwrap",
     socatPath: "/usr/bin/socat",
     sha256sumPath: "/usr/bin/sha256sum",
+    readlinkPath: "/usr/bin/readlink",
     tmpDir,
     cacheDir: join(tmpDir, "bwrap-cache", shortHash(workspace, 12)),
     systemReadOnlyPaths: [...SYSTEM_READ_ONLY],
@@ -211,6 +214,7 @@ function readTrusted(path: string): TrustedConfig | undefined {
     if (stateBase) out.stateBase = stateBase
     if (typeof raw.bwrapPath === "string" && isAbsolute(raw.bwrapPath)) out.bwrapPath = raw.bwrapPath
     if (typeof raw.socatPath === "string" && isAbsolute(raw.socatPath)) out.socatPath = raw.socatPath
+    if (typeof raw.readlinkPath === "string" && isAbsolute(raw.readlinkPath)) out.readlinkPath = raw.readlinkPath
 
     const system = stringArray(raw.systemReadOnlyPaths)
     if (system) out.systemReadOnlyPaths = system
@@ -281,6 +285,7 @@ function mergeTrusted(config: SandboxConfig, trusted: TrustedConfig): void {
   if (trusted.stateBase) config.stateBase = trusted.stateBase
   if (trusted.bwrapPath) config.bwrapPath = trusted.bwrapPath
   if (trusted.socatPath) config.socatPath = trusted.socatPath
+  if (trusted.readlinkPath) config.readlinkPath = trusted.readlinkPath
   if (trusted.systemReadOnlyPaths) config.systemReadOnlyPaths = [...trusted.systemReadOnlyPaths]
   if (trusted.maskPaths) {
     config.maskPaths = [...new Set([...config.maskPaths, ...trusted.maskPaths])]

@@ -35,6 +35,8 @@
     "check": "vitest run",
     "test:integration": "vitest run test/integration",
     "lab": "bash scripts/live-lab.sh",
-    "lab:check": "bash scripts/live-lab.sh check"
+    "lab:check": "bash scripts/live-lab.sh check",
+    "install:global": "bash scripts/install-global.sh",
+    "uninstall:global": "bash scripts/install-global.sh --uninstall"
   }
 }

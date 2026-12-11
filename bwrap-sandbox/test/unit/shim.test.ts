@@ -45,6 +45,19 @@ describe("shim rendering", () => {
     expect(shim).toContain("run_bwrap --chdir \"$CWD\"")
   })
 
+  it("discovers the host resolver only in the full-network branch", () => {
+    const shim = renderShim(config(), "/bin/bash", [])
+    expect(shim).toContain("READLINK='/usr/bin/readlink'")
+    expect(shim).toContain('RESOLV="$("$READLINK" -f /etc/resolv.conf')
+    expect(shim).toContain('--ro-bind "$RESOLV" "$RESOLV"')
+
+    // The resolver bind must not leak into the proxy or none branches.
+    expect(shim.match(/--ro-bind "\$RESOLV"/g)).toHaveLength(1)
+    const [, proxyAndNone] = shim.split('if [ "$PROXY" = 1 ]; then')
+    expect(proxyAndNone).toBeDefined()
+    expect(proxyAndNone).not.toContain("RESOLV")
+  })
+
   it("exports proxy variables inside the namespace", () => {
     const bootstrap = renderBootstrap(config())
     expect(bootstrap).toContain("TCP-LISTEN:3128")

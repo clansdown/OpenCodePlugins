@@ -450,6 +450,16 @@ cmd_check() {
     else
       warn "no 'sandboxing shell' debug line; OPENCODE_BWRAP_DEBUG may not have reached the server"
     fi
+    if grep -Fq 'network permission ask rule installed' "$PLUGIN_LOG"; then
+      pass "network permission ask rule installed"
+    else
+      fail "network permission ask rule was not installed"
+    fi
+    if grep -Fq 'proxy host denied' "$PLUGIN_LOG"; then
+      pass "proxy denial path was exercised"
+    else
+      skip "no proxy denial recorded; the Phase 2 deny test may not have run"
+    fi
     if grep -Fq 'proxy host denied' "$PLUGIN_LOG"; then
       skip "proxy denials are expected during the network phase"
     fi

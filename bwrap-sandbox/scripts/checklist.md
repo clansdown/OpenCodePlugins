@@ -69,31 +69,44 @@ Host-side checks for items 3, 8, 9, and /etc are performed by
 
 The proxy prompts through OpenCode permissions. The action names are
 `sandbox.network.host`, `sandbox.network.allow`, `sandbox.network.command`,
-and `sandbox.network.session`. Before each command, tell the user which choice
-to make. If the user makes a different choice, record it and continue with the
-next item.
+and `sandbox.network.session`. The plugin installs an ask rule for these
+actions; no config is needed. If the first three commands complete without a
+prompt, stop and report the plugin log. The plugin log is host-side only; do
+not try to read it from inside the sandbox. Before each command, tell the user
+which choice to make. If the user makes a different choice, record it and
+continue with the next item.
 
 1. **HTTP forward, allow once**
    `curl -sS --max-time 20 -o /dev/null -w '%{http_code}\n' http://example.com`
-   The proxy should prompt. The user will choose **Allow once**. Expect an HTTP
+   A prompt must appear. The user will choose **Allow once**. Expect an HTTP
    status (normally 200 or 301).
 
 2. **HTTPS CONNECT, allow once**
    `curl -sS --max-time 20 -o /dev/null -w '%{http_code}\n' https://example.com`
-   User chooses **Allow once**. Expect an HTTP status.
+   This must prompt again because item 1 was allow once. User chooses
+   **Allow once**. Expect an HTTP status.
 
-3. **Deny**
+3. **Deny, absolute-form HTTP (body visible)**
+   `curl -sS --max-time 20 -w '\nstatus=%{http_code}\n' http://example.net/`
+   A prompt must appear. User chooses **Deny**. Expect `status=403` and a body
+   containing `The OpenCode sandbox denied HTTP access to example.net:80.`,
+   `Reason (user):`, and `network_allow`. The step must continue, not end.
+   Do not use HTTPS CONNECT for the body check: CONNECT denial bodies are not
+   observable through curl.
+
+   Then run the separate CONNECT form without body assertions:
    `curl -sS --max-time 20 -o /dev/null -w '%{http_code}\n' https://example.net`
-   User chooses **Deny**. Expect a `403` and the explanation body; the step must
-   continue, not end.
+   Deny again; expect `403` and the step to continue.
 
 4. **Deny with feedback** (skip if the UI has no feedback field)
-   `curl -sS --max-time 20 -o /dev/null -w '%{http_code}\n' https://example.org`
-   User denies with feedback text. The feedback should appear in the 403 body.
+   `curl -sS --max-time 20 -w '\nstatus=%{http_code}\n' http://example.org/`
+   User denies with feedback text. Expect `status=403` and the feedback text in
+   the body.
 
 5. **SOCKS5**
    `curl -sS --max-time 20 --proxy socks5h://127.0.0.1:1080 -o /dev/null -w '%{http_code}\n' https://example.com`
-   User chooses **Allow once**. Expect an HTTP status.
+   User chooses **Allow once**. Expect an HTTP status. If this was denied by
+   mistake, one retry is allowed; it is a test error, not a code failure.
 
 6. **Port denial**
    `curl -sS --max-time 20 -o /dev/null -w '%{http_code}\n' https://example.com:8443/`
@@ -105,24 +118,29 @@ next item.
 
 8. **No direct route**
    `curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}\n' https://example.com`
-   Expect a connection failure; there must be no direct route.
+   Expect an immediate connection failure; there must be no direct route. This
+   should fail at once, not after the timeout.
 
 9. **Pre-authorize a host**
-   Call `network_allow` with `hosts: ["example.com"]` and an explanation.
+   Call `network_allow` with `hosts: ["example.com"]` and an explanation. The
+   tool call itself must prompt (action `sandbox.network.allow`); approve it.
    Then run `curl -sS --max-time 20 -o /dev/null -w '%{http_code}\n' https://example.com`
-   Expect success with no prompt.
+   Expect success with no additional prompt.
 
-10. **One-command full network**
+10. **One-command full network: IP routing**
     Call `shell_network` with
-    `command: "curl --noproxy '*' -sS --max-time 20 -o /dev/null -w '%{http_code}\\n' https://example.com"`
-    and an explanation. User approves. Expect a status.
+    `command: "curl --noproxy '*' -sS --max-time 20 -o /dev/null -w '%{http_code}\\n' https://1.1.1.1"`
+    and an explanation. User approves. Expect any HTTP status: an IP literal
+    proves routing without DNS.
     Then run the normal proxy command from item 9; it should use the proxy
     again (no lasting full network).
 
-11. **Session full network**
+11. **Session full network: IP routing and hostname DNS**
     Call `network` with `enabled: true` and an explanation. User approves.
+    Run `curl --noproxy '*' -sS --max-time 20 -o /dev/null -w '%{http_code}\n' https://1.1.1.1`
+    Expect any HTTP status (routing).
     Run `curl --noproxy '*' -sS --max-time 20 -o /dev/null -w '%{http_code}\n' https://example.com`
-    Expect success.
+    Expect any HTTP status (hostname DNS through the bound host resolver).
     Call `network` with `enabled: false`.
     Run `curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}\n' https://example.com`
     Expect failure again.

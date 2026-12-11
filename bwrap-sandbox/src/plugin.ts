@@ -4,6 +4,7 @@ import { ApprovalClient } from "./approval.js"
 import { loadConfig } from "./config.js"
 import { registerShellHook } from "./hooks/shell.js"
 import { registerToolHooks } from "./hooks/tool.js"
+import { registerNetworkAskRule } from "./hooks/permission.js"
 import { createLogger } from "./log.js"
 import { buildMountProfile, mountArgs } from "./mounts.js"
 import { NetworkPolicy } from "./policy.js"
@@ -32,19 +33,29 @@ async function registerTools(ctx: PluginContext, dependencies: {
   proxies: SessionProxyManager
   shims: ShimManager
   policy: NetworkPolicy
+  networkEnabled: boolean
 }): Promise<void> {
   const tools = [
-    createShellNetworkTool({ ctx, config: dependencies.config, logger: dependencies.logger, shims: dependencies.shims, state: dependencies.state }),
-    createNetworkAllowTool({ ctx, logger: dependencies.logger, policy: dependencies.policy, proxies: dependencies.proxies }),
-    createNetworkSetTool({ ctx, logger: dependencies.logger, state: dependencies.state, proxies: dependencies.proxies }),
     createNetworkStatusTool({ config: dependencies.config, state: dependencies.state, proxies: dependencies.proxies }),
   ]
+  if (dependencies.networkEnabled) {
+    tools.push(
+      createShellNetworkTool({ ctx, config: dependencies.config, logger: dependencies.logger, shims: dependencies.shims, state: dependencies.state }),
+      createNetworkAllowTool({ ctx, logger: dependencies.logger, policy: dependencies.policy, proxies: dependencies.proxies }),
+      createNetworkSetTool({ ctx, logger: dependencies.logger, state: dependencies.state, proxies: dependencies.proxies }),
+    )
+  }
 
   await ctx.tool.transform((editor) => {
     for (const tool of tools) {
       // Dynamic JSON Schemas cannot be expressed through the editor's generic
       // input type; the runtime validates them from the JSON Schema itself.
       editor.add(tool as never)
+    }
+
+    if (!dependencies.networkEnabled) {
+      dependencies.logger.warn("network tools disabled because approval is unavailable")
+      return
     }
 
     const shell =
@@ -124,14 +135,34 @@ export const sandboxPlugin = Plugin.define({
     }
 
     const profile = buildMountProfile(config, protectedPaths)
-    const shims = new ShimManager(config, logger, healthy && probeResult.bwrap, mountArgs(profile))
     const policy = new NetworkPolicy(config.network.allowedPorts)
     const approval = new ApprovalClient(ctx, config, logger)
-    const proxyEnabled = probeResult.socat && config.network.mode === "proxy"
+    const registrations: Registration[] = []
+
+    // OpenCode's shipped agents start with a universal allow rule, so a custom
+    // permission action never asks by itself. Install an explicit ask rule
+    // after that default before anything can use the proxy. If this fails, the
+    // plugin must not run commands that could silently get network access.
+    let approvalReady = false
+    try {
+      const install = await registerNetworkAskRule(ctx, logger)
+      registrations.push(install.registration)
+      approvalReady = install.installed
+    } catch (error) {
+      logger.error("cannot install network permission ask rule; failing closed", { error: String(error) })
+    }
+    if (!approvalReady) {
+      logger.error("network approval is unavailable; shell commands will fail closed")
+    }
+
+    const sandboxHealthy = healthy && probeResult.bwrap && approvalReady
+    const shims = new ShimManager(config, logger, sandboxHealthy, mountArgs(profile))
+    const proxyEnabled = healthy && approvalReady && probeResult.socat && config.network.mode === "proxy"
     if (!proxyEnabled) {
       logger.warn("sandbox proxy disabled; shell commands get no network unless a full grant is present", {
         socat: probeResult.socat,
         mode: config.network.mode,
+        approval: approvalReady,
       })
     }
     const proxies = new SessionProxyManager({
@@ -143,8 +174,6 @@ export const sandboxPlugin = Plugin.define({
       inheritSessionHosts: config.inheritSessionHosts,
       enabled: proxyEnabled,
     })
-
-    const registrations: Registration[] = []
 
     // The shell hook is the security boundary: register it even when other
     // setup failed, so commands fail closed instead of running on the host.
@@ -161,7 +190,15 @@ export const sandboxPlugin = Plugin.define({
     }
 
     try {
-      await registerTools(ctx, { config, logger, state, proxies, shims, policy })
+      await registerTools(ctx, {
+        config,
+        logger,
+        state,
+        proxies,
+        shims,
+        policy,
+        networkEnabled: approvalReady,
+      })
     } catch (error) {
       logger.error("cannot register sandbox tools", { error: String(error) })
     }

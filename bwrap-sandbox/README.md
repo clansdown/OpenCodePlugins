@@ -179,6 +179,13 @@ honored option is a stricter `protectMissingPaths`.
 
 ## Design notes and deviations from the plan
 
+- **Per-location shim namespacing.** Generated shim names include a hash of
+  the location directory, workspace, and mount arguments so multiple OpenCode
+  locations sharing the server state directory cannot overwrite each other's
+  shims. Shims are written atomically, cleanup removes only files owned by the
+  unloading instance, and the shell hook rejects a `cwd` outside the mounted
+  sandbox paths with a clear fail-closed message instead of passing it to
+  bwrap.
 - **`shell_network` spawns the shim directly.** The plan called for
   `context.tool.call("shell", ...)`. Promise-plugin tool contexts expose the
   Effect-based nested-call API, whose effects need the host fiber context; a

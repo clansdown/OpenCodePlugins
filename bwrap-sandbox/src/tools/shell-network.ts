@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process"
+import { resolve } from "node:path"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
 import type { SandboxConfig } from "../config.js"
 import { sanitizeEnv } from "../env.js"
 import type { Logger } from "../log.js"
+import { cwdIsVisible, type CwdRoots } from "../mounts.js"
 import { sha256 } from "../paths.js"
 import type { ShimManager } from "../shim.js"
 import type { StateStore } from "../state.js"
@@ -29,6 +31,7 @@ export interface ShellNetworkDeps {
   readonly logger: Logger
   readonly shims: ShimManager
   readonly state: StateStore
+  readonly cwdRoots: CwdRoots
 }
 
 function append(current: Buffer[], chunk: Buffer, total: { value: number }): void {
@@ -64,6 +67,20 @@ export function createShellNetworkTool(deps: ShellNetworkDeps): PluginTool {
       const timeout = optionalNumber(input, "timeout")
       const background = optionalBoolean(input, "background") ?? false
       const sessionID = context.sessionID
+      const cwd = workdir === undefined || workdir.length === 0 ? deps.config.workspace : resolve(deps.config.workspace, workdir)
+
+      if (!cwdIsVisible(cwd, deps.cwdRoots)) {
+        const reason = `working directory ${cwd} is outside the sandbox mounts (workspace ${deps.config.workspace})`
+        deps.logger.warn("shell_network working directory is outside sandbox mounts", {
+          cwd,
+          workspace: deps.config.workspace,
+          location: deps.config.locationDirectory,
+        })
+        return {
+          content: `Cannot run command: ${reason}`,
+          metadata: { error: "cwd-outside-sandbox", cwd },
+        }
+      }
 
       const hash = sha256(command)
       await assertPermission(deps.ctx, context, {
@@ -82,7 +99,6 @@ export function createShellNetworkTool(deps: ShellNetworkDeps): PluginTool {
       try {
         const shim = deps.shims.ensureShim("/bin/sh")
         const env = sanitizeEnv({ ...process.env, OPENCODE_SESSION_ID: sessionID }, deps.config)
-        const cwd = workdir ?? deps.config.workspace
         const timeoutMs = timeout && timeout > 0 ? timeout : DEFAULT_TIMEOUT_MS
 
         if (background) {

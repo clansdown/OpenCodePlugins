@@ -6,7 +6,7 @@ import { registerShellHook } from "./hooks/shell.js"
 import { registerToolHooks } from "./hooks/tool.js"
 import { registerNetworkAskRule } from "./hooks/permission.js"
 import { createLogger } from "./log.js"
-import { buildMountProfile, mountArgs } from "./mounts.js"
+import { buildCwdRoots, buildMountProfile, mountArgs, type CwdRoots } from "./mounts.js"
 import { NetworkPolicy } from "./policy.js"
 import { probe } from "./probe.js"
 import { discoverProtectedPaths, type ProtectedPath } from "./protected.js"
@@ -34,13 +34,21 @@ async function registerTools(ctx: PluginContext, dependencies: {
   shims: ShimManager
   policy: NetworkPolicy
   networkEnabled: boolean
+  cwdRoots: CwdRoots
 }): Promise<void> {
   const tools = [
     createNetworkStatusTool({ config: dependencies.config, state: dependencies.state, proxies: dependencies.proxies }),
   ]
   if (dependencies.networkEnabled) {
     tools.push(
-      createShellNetworkTool({ ctx, config: dependencies.config, logger: dependencies.logger, shims: dependencies.shims, state: dependencies.state }),
+      createShellNetworkTool({
+        ctx,
+        config: dependencies.config,
+        logger: dependencies.logger,
+        shims: dependencies.shims,
+        state: dependencies.state,
+        cwdRoots: dependencies.cwdRoots,
+      }),
       createNetworkAllowTool({ ctx, logger: dependencies.logger, policy: dependencies.policy, proxies: dependencies.proxies }),
       createNetworkSetTool({ ctx, logger: dependencies.logger, state: dependencies.state, proxies: dependencies.proxies }),
     )
@@ -100,12 +108,14 @@ export const sandboxPlugin = Plugin.define({
     const config = loadConfig({
       projectDirectory: String(project.directory),
       projectCanonical: String(project.canonical),
+      locationDirectory: String(ctx.location.directory),
       options: ctx.options,
     })
     const logger = createLogger(join(config.stateDir, "bwrap-sandbox.log"))
     logger.info("starting", {
       version: ctx.app.version,
       workspace: config.workspace,
+      locationDirectory: config.locationDirectory,
       stateDir: config.stateDir,
       stateBase: config.stateBase,
     })
@@ -135,6 +145,7 @@ export const sandboxPlugin = Plugin.define({
     }
 
     const profile = buildMountProfile(config, protectedPaths)
+    const cwdRoots = buildCwdRoots(profile)
     const policy = new NetworkPolicy(config.network.allowedPorts)
     const approval = new ApprovalClient(ctx, config, logger)
     const registrations: Registration[] = []
@@ -178,7 +189,7 @@ export const sandboxPlugin = Plugin.define({
     // The shell hook is the security boundary: register it even when other
     // setup failed, so commands fail closed instead of running on the host.
     try {
-      registrations.push(await registerShellHook(ctx, { config, logger, shims }))
+      registrations.push(await registerShellHook(ctx, { config, logger, shims, cwdRoots }))
     } catch (error) {
       logger.error("cannot register shell hook", { error: String(error) })
     }
@@ -198,6 +209,7 @@ export const sandboxPlugin = Plugin.define({
         shims,
         policy,
         networkEnabled: approvalReady,
+        cwdRoots,
       })
     } catch (error) {
       logger.error("cannot register sandbox tools", { error: String(error) })

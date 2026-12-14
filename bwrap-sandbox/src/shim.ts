@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
-import { basename, isAbsolute, join } from "node:path"
+import { randomUUID } from "node:crypto"
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import type { SandboxConfig } from "./config.js"
 import { PROXY_TARGET } from "./config.js"
 import type { Logger } from "./log.js"
@@ -146,6 +147,37 @@ run_bwrap --chdir "$CWD" --unshare-all -- "$REAL_SHELL" "$@"
 `
 }
 
+export function computeShimNamespace(config: SandboxConfig, mounts: ReadonlyArray<string>): string {
+  return shortHash(
+    JSON.stringify({
+      location: config.locationDirectory,
+      workspace: config.workspace,
+      alias: config.workspaceAlias,
+      mounts: [...mounts],
+    }),
+    16,
+  )
+}
+
+/** Writes an executable script atomically so concurrent execs never see a partial file. */
+export function writeFileAtomic(path: string, content: string, mode = 0o700): void {
+  const dir = dirname(path)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const temp = join(dir, `.${basename(path)}.tmp-${process.pid}-${randomUUID()}`)
+  try {
+    writeFileSync(temp, content, { mode, flag: "wx" })
+    chmodSync(temp, mode)
+    renameSync(temp, path)
+  } catch (error) {
+    try {
+      rmSync(temp, { force: true })
+    } catch {
+      // Best effort.
+    }
+    throw error
+  }
+}
+
 export function renderFailClosedShim(config: SandboxConfig, reason: string): string {
   return `#!/bin/sh
 printf '%s\\n' ${shellQuote(`bwrap-sandbox: refusing to run command: ${reason}`)} >&2
@@ -155,17 +187,29 @@ exit 126
 
 export class ShimManager {
   private readonly shims = new Map<string, string>()
-  private failClosed?: string
+  private readonly ownedFiles = new Set<string>()
+  private readonly failClosedByReason = new Map<string, string>()
+  private readonly namespace: string
+  private failClosedFallback?: string
 
   constructor(
     private readonly config: SandboxConfig,
     private readonly logger: Logger,
     private readonly healthy: boolean,
     private readonly mounts: ReadonlyArray<string>,
-  ) {}
+  ) {
+    this.namespace = computeShimNamespace(config, mounts)
+  }
 
   shimPath(realShell: string): string {
-    return join(this.config.shimDir, `${basename(realShell)}-${shortHash(realShell, 8)}.sh`)
+    return join(
+      this.config.shimDir,
+      `${this.namespace}-${basename(realShell)}-${shortHash(realShell, 8)}.sh`,
+    )
+  }
+
+  private failClosedPath(dir: string, reason: string): string {
+    return join(dir, `${this.namespace}-fail-closed-${shortHash(reason, 8)}.sh`)
   }
 
   /** Returns the executable shim path for a host shell. Never throws. */
@@ -178,11 +222,11 @@ export class ShimManager {
       const cached = this.shims.get(resolved)
       if (cached && existsSync(cached)) return cached
 
-      mkdirSync(this.config.shimDir, { recursive: true, mode: 0o700 })
       const path = this.shimPath(resolved)
-      writeFileSync(path, renderShim(this.config, resolved, [...this.mounts]), { mode: 0o700 })
+      writeFileAtomic(path, renderShim(this.config, resolved, [...this.mounts]), 0o700)
+      this.ownedFiles.add(path)
       this.shims.set(resolved, path)
-      this.logger.debug("generated shim", { shell: resolved, shim: path })
+      this.logger.debug("generated shim", { shell: resolved, shim: path, namespace: this.namespace })
       return path
     } catch (error) {
       this.logger.error("shim generation failed; failing closed", { error: String(error) })
@@ -201,33 +245,46 @@ export class ShimManager {
   }
 
   failClosedShim(reason: string): string {
-    if (this.failClosed && existsSync(this.failClosed)) return this.failClosed
+    const cached = this.failClosedByReason.get(reason)
+    if (cached && existsSync(cached)) return cached
 
     for (const dir of [this.config.shimDir, this.config.stateBase]) {
       try {
-        mkdirSync(dir, { recursive: true, mode: 0o700 })
-        const path = join(dir, "fail-closed.sh")
-        writeFileSync(path, renderFailClosedShim(this.config, reason), { mode: 0o700 })
-        this.failClosed = path
+        const path = this.failClosedPath(dir, reason)
+        writeFileAtomic(path, renderFailClosedShim(this.config, reason), 0o700)
+        this.ownedFiles.add(path)
+        this.failClosedByReason.set(reason, path)
         return path
       } catch {
         // Try the next location.
       }
     }
 
+    if (this.failClosedFallback && existsSync(this.failClosedFallback)) return this.failClosedFallback
+
     // /bin/false always fails the shell invocation, so this stays fail-closed.
-    this.failClosed = "/bin/false"
+    this.failClosedFallback = "/bin/false"
     this.logger.error("cannot write fail-closed shim; using /bin/false")
-    return this.failClosed
+    return this.failClosedFallback
   }
 
-  dispose(): void {
+  private removeOwned(path: string): void {
+    const resolved = resolve(path)
+    const parent = dirname(resolved)
+    const allowed = [resolve(this.config.shimDir), resolve(this.config.stateBase)]
+    if (!allowed.includes(parent)) return
     try {
-      rmSync(this.config.shimDir, { recursive: true, force: true })
+      rmSync(resolved, { force: true })
     } catch {
       // Best effort.
     }
+  }
+
+  dispose(): void {
+    for (const path of this.ownedFiles) this.removeOwned(path)
+    this.ownedFiles.clear()
     this.shims.clear()
-    this.failClosed = undefined
+    this.failClosedByReason.clear()
+    this.failClosedFallback = undefined
   }
 }

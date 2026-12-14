@@ -21,11 +21,27 @@ describe("config", () => {
     const dir = tempDir()
     const config = buildDefaultConfig({ projectDirectory: dir, projectCanonical: dir, home: dir })
     expect(config.workspace).toBe(dir)
+    expect(config.locationDirectory).toBe(dir)
     expect(config.stateBase.startsWith("/tmp/.oc-sbx-")).toBe(true)
     expect(config.network.allowedPorts).toEqual([80, 443])
     expect(config.readlinkPath).toBe("/usr/bin/readlink")
     expect(config.protectMissingPaths).toBe("warn")
     expect(config.limits.maxHeaderBytes).toBeGreaterThan(0)
+  })
+
+  it("tracks an explicit location directory inside the workspace", () => {
+    const root = tempDir()
+    const workspace = join(root, "workspace")
+    const location = join(workspace, "java")
+    mkdirSync(location, { recursive: true })
+    const config = buildDefaultConfig({
+      projectDirectory: workspace,
+      projectCanonical: workspace,
+      locationDirectory: location,
+      home: root,
+    })
+    expect(config.workspace).toBe(workspace)
+    expect(config.locationDirectory).toBe(location)
   })
 
   it("applies trusted config and ignores project widening", () => {

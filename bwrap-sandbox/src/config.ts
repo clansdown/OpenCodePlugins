@@ -34,6 +34,7 @@ export interface SandboxConfig {
   enabled: boolean
   workspace: string
   workspaceAlias: string
+  locationDirectory: string
   home: string
   uid: number
   stateDir: string
@@ -81,6 +82,7 @@ export interface TrustedConfig {
 export interface ConfigInput {
   projectDirectory: string
   projectCanonical: string
+  locationDirectory?: string
   home?: string
   env?: NodeJS.ProcessEnv
   options?: Readonly<Record<string, unknown>>
@@ -134,6 +136,7 @@ export function buildDefaultConfig(input: ConfigInput): SandboxConfig {
   const uid = typeof process.getuid === "function" ? process.getuid() : 0
   const workspace = canonicalPath(input.projectCanonical || input.projectDirectory)
   const workspaceAlias = resolve(input.projectDirectory || workspace)
+  const locationDirectory = canonicalPath(input.locationDirectory ?? input.projectDirectory ?? workspace)
   const stateHome = xdgDir(env, "XDG_STATE_HOME", home, ".local/state")
   const stateDir = join(stateHome, "opencode", "bwrap-sandbox")
   const stateBase = stateBaseFor(uid)
@@ -143,6 +146,7 @@ export function buildDefaultConfig(input: ConfigInput): SandboxConfig {
     enabled: true,
     workspace,
     workspaceAlias,
+    locationDirectory,
     home,
     uid,
     stateDir,

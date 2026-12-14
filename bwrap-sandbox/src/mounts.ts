@@ -1,8 +1,8 @@
 import { existsSync, lstatSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import type { SandboxConfig } from "./config.js"
 import { PROXY_TARGET } from "./config.js"
-import { canonicalPath } from "./paths.js"
+import { canonicalPath, isWithin } from "./paths.js"
 import type { ProtectedPath } from "./protected.js"
 
 export type MountKind = "ro-bind" | "bind" | "tmpfs" | "dev" | "proc"
@@ -21,6 +21,13 @@ export interface MountProfile {
   home: string
   tmpDir: string
   proxyTarget: string
+}
+
+export interface CwdRoots {
+  /** Bound directories mounted at the same path as the host. */
+  readonly recursive: readonly string[]
+  /** Synthetic root directories that exist only at their exact path. */
+  readonly exact: readonly string[]
 }
 
 function exists(path: string): boolean {
@@ -124,6 +131,64 @@ export function mountArgs(profile: MountProfile): string[] {
 
 export function proxyMountArgs(proxyDir: string, target = PROXY_TARGET): string[] {
   return ["--ro-bind", proxyDir, target]
+}
+
+/**
+ * Host paths that exist inside the sandbox at the same absolute path, plus
+ * synthetic roots that exist only at their exact path. Used to reject a shell
+ * working directory that bwrap could not enter before spawning it.
+ */
+export function buildCwdRoots(profile: MountProfile): CwdRoots {
+  const recursive: string[] = []
+  const exact: string[] = ["/"]
+  const seenRecursive = new Set<string>()
+  const seenExact = new Set<string>(["/"])
+
+  const pushRecursive = (path: string) => {
+    const resolved = resolve(path)
+    if (seenRecursive.has(resolved)) return
+    seenRecursive.add(resolved)
+    recursive.push(path)
+  }
+  const pushExact = (path: string) => {
+    const resolved = resolve(path)
+    if (seenExact.has(resolved)) return
+    seenExact.add(resolved)
+    exact.push(path)
+  }
+
+  for (const mount of profile.mounts) {
+    switch (mount.kind) {
+      case "bind":
+      case "ro-bind":
+        if (mount.source === "/dev/null") break
+        if (isDirectory(mount.target)) pushRecursive(mount.target)
+        break
+      case "tmpfs":
+      case "dev":
+      case "proc":
+        pushExact(mount.target)
+        break
+    }
+  }
+
+  return { recursive, exact }
+}
+
+export function cwdIsVisible(cwd: string, roots: CwdRoots): boolean {
+  // The shim uses `pwd -P`, so bwrap enters the physical path. Match that path
+  // against the literal mount targets inside the sandbox.
+  const physical = canonicalPath(cwd)
+
+  for (const root of roots.exact) {
+    if (resolve(root) === physical) return true
+  }
+
+  for (const root of roots.recursive) {
+    if (isWithin(resolve(root), physical)) return true
+  }
+
+  return false
 }
 
 export function sessionProxyDir(config: SandboxConfig, sessionID: string): string {
